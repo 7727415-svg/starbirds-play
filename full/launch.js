@@ -76,10 +76,16 @@
    document.head.append(s);
   });
  }
+ const receiving=new Map();
+ let displayed=-1;
  function progress(){
   if(loaded>=total)show('正在唤醒小鸟…',96);
   else{
-   const percent=Math.floor(loaded*93/total);
+   let current=loaded;
+   for(const n of receiving.values())current+=n;
+   const percent=Math.floor(current*93/total);
+   if(displayed===percent)return;
+   displayed=percent;
    show('正在载入星岛  '+percent+'%',Math.max(1,percent));
   }
  }
@@ -110,17 +116,45 @@
    if(failed)throw Error('cancelled');
    const task=new AbortController();
    controllers.add(task);
-   const timer=setTimeout(()=>task.abort(),22000);
+   let timer;
+   const active=()=>{
+    last=Date.now();
+    clearTimeout(timer);
+    timer=setTimeout(()=>task.abort(),35000);
+   };
+   active();
    try{
     const res=await fetch(name,{signal:task.signal,cache:turn?'reload':'default'});
     if(!res.ok)throw Error('HTTP '+res.status);
-    let bytes=new Uint8Array(await res.arrayBuffer());
-    if(bytes.length!==packed)throw Error('length');
+    active();
+    let bytes;
+    if(res.body && typeof res.body.getReader==='function'){
+     const reader=res.body.getReader();
+     bytes=new Uint8Array(packed);
+     let offset=0;
+     try{
+      for(;;){
+       const {done,value}=await reader.read();
+       if(done)break;
+       if(!value.length)continue;
+       if(offset+value.length>packed){task.abort();throw Error('length')}
+       bytes.set(value,offset);
+       offset+=value.length;
+       active();receiving.set(task,offset);progress();
+      }
+     }finally{reader.releaseLock()}
+     if(offset!==packed)throw Error('length');
+    }else{
+     bytes=new Uint8Array(await res.arrayBuffer());
+     if(bytes.length!==packed)throw Error('length');
+    }
+    clearTimeout(timer);
     if(size!==packed)bytes=await unpack(bytes);
     if(bytes.length!==size||crc(bytes)!==hash)throw Error('CRC');
-    loaded+=packed;progress();
+    receiving.delete(task);loaded+=packed;progress();
     return bytes;
    }catch(e){
+    receiving.delete(task);displayed=-1;
     if(failed)throw e;
     if(turn===2){fail('network',e);throw e}
     show('网络波动，正在重试…',Math.max(1,Math.floor(loaded*93/total)));
@@ -169,5 +203,4 @@
  }
  boot().catch(e=>fail('start',e));
 })();
-
 
