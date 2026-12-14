@@ -22,6 +22,8 @@
   compat:'兼容模式未能启动。请返回轻量版，或在系统浏览器中打开。'
  };
  const show=(text,percent)=>{if(!failed&&!started){note.textContent=text;bar.style.width=percent+'%';last=Date.now()}};
+ const enter=el('enter'),label=el('enterLabel'),hint=el('soundState');
+ let invited=false,ready=false,shared=null,promptSample=null,preview=null,preflight=null;
  function fail(code,reason){
   if(failed)return;
   failed=true;
@@ -31,6 +33,8 @@
   if(reason)console.warn('启动异常',code,reason);
   cover.classList.remove('done');cover.removeAttribute('aria-hidden');
   el('track').hidden=true;
+  enter.hidden=hint.hidden=true;
+  el('light').hidden=false;
   note.textContent=words[compat&&['engine','start'].includes(code)?'compat':code]||words.start;
   retry.hidden=code==='runtime';
   const original=code==='network'||compat;
@@ -41,23 +45,93 @@
   };
  }
  window.birdsFail=fail;
- const Audio=window.AudioContext||window.webkitAudioContext;
- window.birdsNoAudio=!Audio;
+ const AudioAPI=window.AudioContext||window.webkitAudioContext;
+ window.birdsNoAudio=!AudioAPI;
  window.birdsScriptAudio=compat;
- window.birdsAudio=opts=>{
-  let ctx;
-  try{ctx=new Audio(opts)}catch(err){ctx=new Audio()}
+ function prepareAudio(opts){
+  if(shared||!AudioAPI)return shared;
+  try{shared=new AudioAPI(opts)}catch(e){try{shared=new AudioAPI()}catch(ignore){window.birdsNoAudio=true;return null}}
+  window.birdsNoAudio=false;
+  const ctx=shared;
   if(!ctx.audioWorklet||!window.AudioWorkletNode)window.birdsScriptAudio=true;
   if(window.birdsScriptAudio&&!ctx.createScriptProcessor&&ctx.audioWorklet)window.birdsScriptAudio=false;
+  if(!window.birdsScriptAudio){
+   const mod=new URL('godot.audio.worklet.js',document.baseURI).href;
+   preflight=Promise.resolve().then(()=>ctx.audioWorklet.addModule(mod)).then(()=>true,()=>false);
+  }
+  const data=Uint8Array.from(atob(el('cue').getAttribute('src').split(',')[1]),x=>x.charCodeAt(0));
+  try{
+   const pr=ctx.decodeAudioData(data.buffer,buf=>{promptSample=buf},()=>{});
+   if(pr&&pr.catch)pr.catch(()=>{});
+  }catch(e){}
+  ctx.addEventListener('statechange',()=>{
+   if(ctx.state==='running'&&invited)finish();
+  });
   return ctx;
- };
+ }
+ window.birdsAudio=opts=>prepareAudio(opts);
+ function finish(){
+  if(!ready||failed||started||!invited)return;
+  if(window.starAudio&&window.starAudio.state!=='running'&&!giveUp){
+   label.textContent='点此恢复声音';
+   hint.textContent='浏览器暂停了声音，请再点一次';
+   el('skip').hidden=false;return;
+  }
+  started=true;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+   if(!failed){
+    cover.classList.add('done');cover.setAttribute('aria-hidden','true');
+    cover.inert=true;
+    canvas.focus({preventScroll:true});
+   }
+  }));
+ }
+ let giveUp=false;
+ function cue(){
+  try{
+   if(!promptSample||!shared)throw Error();
+   if(preview)preview.stop();
+   const src=shared.createBufferSource();
+   src.buffer=promptSample;src.connect(shared.destination);src.start();
+   preview=src;
+   src.onended=()=>{src.disconnect();if(preview===src)preview=null};
+  }catch(e){
+   try{
+    const clip=el('cue');clip.currentTime=0;
+    const result=clip.play();
+    if(result&&result.catch)result.catch(()=>{if(!started)hint.textContent='试听未播放，请检查媒体音量'});
+   }catch(ignore){}
+  }
+ }
  const unlock=()=>{
-  const audio=window.starAudio;
-  if(audio&&!failed&&audio.state!=='running'&&audio.state!=='closed')audio.resume().catch(()=>{});
+  const audio=window.starAudio||shared;
+  if(!audio||failed||audio.state==='closed')return;
+  if(audio.state!=='running'){
+   try{audio.resume().then(finish).catch(()=>{})}catch(e){}
+  }
  };
- for(const kind of ['touchstart','touchend','pointerdown','click','keydown'])document.addEventListener(kind,unlock,{capture:true,passive:true});
- document.addEventListener('visibilitychange',()=>{last=Date.now();if(!document.hidden)unlock()});
- window.addEventListener('pageshow',e=>{if(e.persisted){last=Date.now();unlock()}});
+ enter.onclick=()=>{
+  if(failed||started)return;
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  const ctx=prepareAudio();
+  invited=true;
+  unlock();
+  cue();
+  if(ctx){
+   label.textContent='再听一次';
+   hint.textContent='加载完成后自动进入游戏';
+  }else{
+   label.textContent='继续进入';
+   hint.textContent='暂不支持游戏音乐，请用系统浏览器打开';
+  }
+  finish();
+ };
+ el('skip').onclick=()=>{giveUp=true;invited=true;finish()};
+ for(const kind of ['touchstart','touchend','pointerdown','click','keydown'])document.addEventListener(kind,()=>{
+  if(started||invited)unlock();
+ },{capture:true,passive:true});
+ document.addEventListener('visibilitychange',()=>{last=Date.now();if(!document.hidden&&invited)unlock()});
+ window.addEventListener('pageshow',e=>{if(e.persisted&&invited){last=Date.now();unlock()}});
  canvas.addEventListener('contextmenu',e=>e.preventDefault());
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('display')});
  window.addEventListener('unhandledrejection',event=>{
@@ -84,9 +158,10 @@
    let current=loaded;
    for(const n of receiving.values())current+=n;
    const percent=Math.floor(current*93/total);
-   if(displayed===percent)return;
-   displayed=percent;
-   show('正在载入星岛  '+percent+'%',Math.max(1,percent));
+   const unit=Math.floor(current/100000);
+   if(displayed===unit)return;
+   displayed=unit;
+   show('加载完整版  '+(unit/10).toFixed(1)+' / '+(total/1000000).toFixed(1)+' MB',Math.max(1,percent));
   }
  }
  const crcTable=Uint32Array.from({length:256},(_,i)=>{
@@ -167,12 +242,29 @@
  window.birdsLoad=async(file,raw)=>{
   const info=resources[file];
   if(!info)throw Error('未知资源');
+  const next=[];
+  let issued=0;
+  function fill(){
+   const limit=compat?1:2;
+   while(!failed&&issued<info.part.length&&next.length<limit){
+    const request=part(info.part[issued++]);
+    request.catch(()=>{});
+    next.push(request);
+   }
+  }
+  async function receive(){
+   fill();
+   const data=await next.shift();
+   if(failed)throw Error('cancelled');
+   fill();
+   return data;
+  }
   if(raw&&window.ReadableStream&&WebAssembly.instantiateStreaming&&!compat){
    let index=0;
    const stream=new ReadableStream({
     async pull(out){
      if(index===info.part.length){out.close();return}
-     out.enqueue(await part(info.part[index++]));
+     index++;out.enqueue(await receive());
     }
    });
    return new Response(stream,{headers:{'Content-Type':'application/wasm'}});
@@ -180,7 +272,7 @@
   const buf=new Uint8Array(info.size);
   let offset=0;
   for(const card of info.part){
-   const bytes=await part(card);
+   const bytes=await receive();
    buf.set(bytes,offset);offset+=bytes.length;
   }
   return raw?{arrayBuffer:()=>Promise.resolve(buf.buffer)}:buf.buffer;
@@ -188,18 +280,27 @@
  async function boot(){
   if(!window.WebAssembly||!window.fetch||!window.AbortController||!window.WebGL2RenderingContext){fail('runtime');return}
   if(!canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})){fail('display');return}
+  prepareAudio();
+  if(!shared)hint.textContent='暂不支持游戏音乐，请用系统浏览器打开';
+  setTimeout(()=>{if(!started&&!ready)el('light').hidden=false},15000);
   waitTimer=setInterval(()=>{if(!document.hidden&&Date.now()-last>41000)fail('slow')},1600);
   try{await script('godot.js')}catch(e){fail('network',e);return}
   if(!window.Engine&&typeof Engine==='undefined'){fail('engine');return}
+  if(preflight&&shared.createScriptProcessor){
+   const ok=await Promise.race([preflight,sleep(2000).then(()=>false)]);
+   if(!ok)window.birdsScriptAudio=true;
+  }
   const engine=new Engine({executable:'godot',canvas,canvasResizePolicy:2,focusCanvas:true,locale:'zh_CN',ensureCrossOriginIsolationHeaders:false,serviceWorker:'',onExit:()=>fail('start'),persistentPaths:compat?[]:['/userfs']});
   await engine.startGame();
   while(!failed&&!window.birdsReady)await sleep(80);
   if(failed)return;
   clearInterval(waitTimer);
-  show('欢迎来到星岛',100);started=true;
-  requestAnimationFrame(()=>requestAnimationFrame(()=>{
-   if(!failed){cover.classList.add('done');cover.setAttribute('aria-hidden','true')}
-  }));
+  show('星岛已就绪',100);
+  ready=true;
+  label.textContent=window.starAudio?'开启声音并进入':'进入游戏';
+  hint.textContent=window.starAudio?'电脑好友版原声 · 三至七连均可试听':'暂不支持游戏音乐，请用系统浏览器打开';
+  if(!window.starAudio&&shared&&!invited)el('skip').hidden=false;
+  finish();
  }
  boot().catch(e=>fail('start',e));
 })();
