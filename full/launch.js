@@ -1,0 +1,173 @@
+'use strict';
+(function(){
+ const resources={"godot.pck": {"size": 14144260, "part": [["birds-00-b1eb337d60.bin", 1598662, 2097152, 420038020], ["birds-01-b7b756f35c.bin", 2097152, 2097152, 3693148029], ["birds-02-4bfee21a28.bin", 2097152, 2097152, 3319782897], ["birds-03-3b919409dd.bin", 2097152, 2097152, 1860150382], ["birds-04-a819c4e662.bin", 2097152, 2097152, 4047717199], ["birds-05-b36ae24e19.bin", 2097152, 2097152, 2712131560], ["birds-06-d1924ab70d.bin", 1481994, 1561348, 718978636]]}, "godot.wasm": {"size": 39514754, "part": [["sky-00-f750b4cb84.bin", 1297612, 4194304, 1173184920], ["sky-01-9860d317fd.bin", 1176993, 4194304, 724334688], ["sky-02-e36d845c6d.bin", 1085102, 4194304, 182975945], ["sky-03-ce75595664.bin", 855015, 4194304, 3587351036], ["sky-04-90ca8c712c.bin", 789408, 4194304, 2804987997], ["sky-05-7e2d82d562.bin", 953742, 4194304, 3605279290], ["sky-06-eee05be40e.bin", 773731, 4194304, 522181125], ["sky-07-2f5f097729.bin", 1044291, 4194304, 320081665], ["sky-08-8da27e5f17.bin", 1380631, 4194304, 3171919140], ["sky-09-3f9e2e8a37.bin", 730716, 1766018, 3075866210]]}};
+ const el=id=>document.getElementById(id);
+ const cover=el('cover'),note=el('note'),bar=el('bar'),canvas=el('game'),retry=el('retry');
+ const address=new URL(location.href);
+ const compat=window.birdsCompat=address.searchParams.get('compat')==='1';
+ const kit=window.birdsKit=/AppleWebKit/.test(navigator.userAgent)&&!/Chrome|Chromium|Edg/.test(navigator.userAgent);
+ window.birdsScale=()=>Math.min(window.devicePixelRatio||1,compat?1.15:2,Math.sqrt((compat?860000:1550000)/(Math.max(1,window.innerWidth*window.innerHeight))));
+ window.birdsReady=false;
+ let started=false,failed=false,loaded=0,last=Date.now(),waitTimer;
+ const total=Object.values(resources).reduce((sum,item)=>sum+item.part.reduce((a,b)=>a+b[1],0),0);
+ const sleep=delay=>new Promise(r=>setTimeout(r,delay));
+ const controllers=new Set();
+ const words={
+  network:'有一组游戏资源没有下载完整。请检查网络后重试。',
+  engine:'浏览器没能启动游戏引擎。可以用兼容模式重试，或返回轻量版。',
+  runtime:'当前浏览器不支持完整版，请返回轻量版。',
+  display:'当前设备的图形功能暂不可用。请关闭其他页面后重试，或返回轻量版。',
+  slow:'游戏启动时间较长。请检查网络后重试，或先玩轻量版。',
+  start:'游戏未能正常启动。请试试兼容模式，或返回轻量版。',
+  compat:'兼容模式未能启动。请返回轻量版，或在系统浏览器中打开。'
+ };
+ const show=(text,percent)=>{if(!failed&&!started){note.textContent=text;bar.style.width=percent+'%';last=Date.now()}};
+ function fail(code,reason){
+  if(failed)return;
+  failed=true;
+  clearInterval(waitTimer);
+  for(const task of controllers)task.abort();
+  if(window.starAudio)window.starAudio.suspend().catch(()=>{});
+  if(reason)console.warn('启动异常',code,reason);
+  cover.classList.remove('done');cover.removeAttribute('aria-hidden');
+  el('track').hidden=true;
+  note.textContent=words[compat&&['engine','start'].includes(code)?'compat':code]||words.start;
+  retry.hidden=code==='runtime';
+  const original=code==='network'||compat;
+  retry.textContent=original?'重新加载':'兼容模式重试';
+  retry.onclick=()=>{
+   if(!original)address.searchParams.set('compat','1');
+   location.replace(address.href);
+  };
+ }
+ window.birdsFail=fail;
+ const Audio=window.AudioContext||window.webkitAudioContext;
+ window.birdsNoAudio=!Audio;
+ window.birdsScriptAudio=compat;
+ window.birdsAudio=opts=>{
+  let ctx;
+  try{ctx=new Audio(opts)}catch(err){ctx=new Audio()}
+  if(!ctx.audioWorklet||!window.AudioWorkletNode)window.birdsScriptAudio=true;
+  if(window.birdsScriptAudio&&!ctx.createScriptProcessor&&ctx.audioWorklet)window.birdsScriptAudio=false;
+  return ctx;
+ };
+ const unlock=()=>{
+  const audio=window.starAudio;
+  if(audio&&!failed&&audio.state!=='running'&&audio.state!=='closed')audio.resume().catch(()=>{});
+ };
+ for(const kind of ['touchstart','touchend','pointerdown','click','keydown'])document.addEventListener(kind,unlock,{capture:true,passive:true});
+ document.addEventListener('visibilitychange',()=>{last=Date.now();if(!document.hidden)unlock()});
+ window.addEventListener('pageshow',e=>{if(e.persisted){last=Date.now();unlock()}});
+ canvas.addEventListener('contextmenu',e=>e.preventDefault());
+ canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();fail('display')});
+ window.addEventListener('unhandledrejection',event=>{
+  if(!started&&!failed)fail('start',event.reason);
+ });
+ window.addEventListener('error',event=>{
+  if(event.filename&&(/godot|launch\.js|wasm:/.test(event.filename))&&!failed)fail('start',event.message);
+ });
+ const rng=()=>Math.random();
+ el('stars').style.backgroundImage=Array.from({length:62},()=>('radial-gradient(circle at '+Math.round(rng()*100)+'% '+Math.round(rng()*100)+'%, rgba(233,241,255,'+(rng()*.45+.18)+') 0,'+ (rng()*.9+.25)+'px, transparent 2px)')).join(',');
+ function script(src){
+  return new Promise((resolve,reject)=>{
+   const s=document.createElement('script');
+   s.onload=resolve;s.onerror=()=>reject(new Error(src));
+   s.src=src;
+   document.head.append(s);
+  });
+ }
+ function progress(){
+  if(loaded>=total)show('正在唤醒小鸟…',96);
+  else{
+   const percent=Math.floor(loaded*93/total);
+   show('正在载入星岛  '+percent+'%',Math.max(1,percent));
+  }
+ }
+ const crcTable=Uint32Array.from({length:256},(_,i)=>{
+  for(let k=0;k<8;k++)i=(i&1)?0xedb88320^(i>>>1):i>>>1;
+  return i>>>0;
+ });
+ function crc(arr){
+  let n=-1;
+  for(let k=0;k<arr.length;k++)n=crcTable[(n^arr[k])&255]^(n>>>8);
+  return (~n)>>>0;
+ }
+ let inflater;
+ async function unpack(bytes){
+  if(!compat&&window.DecompressionStream){
+   try{
+    const stream=new Response(bytes).body.pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+   }catch(err){console.warn('改用兼容解压',err)}
+  }
+  if(!inflater)inflater=script('inflate.js').catch(e=>{inflater=null;throw e});
+  await inflater;
+  return window.birdsInflate(bytes);
+ }
+ async function part(record){
+  const [name,packed,size,hash]=record;
+  for(let turn=0;turn<3;turn++){
+   if(failed)throw Error('cancelled');
+   const task=new AbortController();
+   controllers.add(task);
+   const timer=setTimeout(()=>task.abort(),22000);
+   try{
+    const res=await fetch(name,{signal:task.signal,cache:turn?'reload':'default'});
+    if(!res.ok)throw Error('HTTP '+res.status);
+    let bytes=new Uint8Array(await res.arrayBuffer());
+    if(bytes.length!==packed)throw Error('length');
+    if(size!==packed)bytes=await unpack(bytes);
+    if(bytes.length!==size||crc(bytes)!==hash)throw Error('CRC');
+    loaded+=packed;progress();
+    return bytes;
+   }catch(e){
+    if(failed)throw e;
+    if(turn===2){fail('network',e);throw e}
+    show('网络波动，正在重试…',Math.max(1,Math.floor(loaded*93/total)));
+    await sleep(400+turn*800);
+   }finally{
+    controllers.delete(task);clearTimeout(timer);
+   }
+  }
+ }
+ window.birdsLoad=async(file,raw)=>{
+  const info=resources[file];
+  if(!info)throw Error('未知资源');
+  if(raw&&window.ReadableStream&&WebAssembly.instantiateStreaming&&!compat){
+   let index=0;
+   const stream=new ReadableStream({
+    async pull(out){
+     if(index===info.part.length){out.close();return}
+     out.enqueue(await part(info.part[index++]));
+    }
+   });
+   return new Response(stream,{headers:{'Content-Type':'application/wasm'}});
+  }
+  const buf=new Uint8Array(info.size);
+  let offset=0;
+  for(const card of info.part){
+   const bytes=await part(card);
+   buf.set(bytes,offset);offset+=bytes.length;
+  }
+  return raw?{arrayBuffer:()=>Promise.resolve(buf.buffer)}:buf.buffer;
+ };
+ async function boot(){
+  if(!window.WebAssembly||!window.fetch||!window.AbortController||!window.WebGL2RenderingContext){fail('runtime');return}
+  if(!canvas.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})){fail('display');return}
+  waitTimer=setInterval(()=>{if(!document.hidden&&Date.now()-last>41000)fail('slow')},1600);
+  try{await script('godot.js')}catch(e){fail('network',e);return}
+  if(!window.Engine&&typeof Engine==='undefined'){fail('engine');return}
+  const engine=new Engine({executable:'godot',canvas,canvasResizePolicy:2,focusCanvas:true,locale:'zh_CN',ensureCrossOriginIsolationHeaders:false,serviceWorker:'',onExit:()=>fail('start'),persistentPaths:compat?[]:['/userfs']});
+  await engine.startGame();
+  while(!failed&&!window.birdsReady)await sleep(80);
+  if(failed)return;
+  clearInterval(waitTimer);
+  show('欢迎来到星岛',100);started=true;
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+   if(!failed){cover.classList.add('done');cover.setAttribute('aria-hidden','true')}
+  }));
+ }
+ boot().catch(e=>fail('start',e));
+})();
+
+

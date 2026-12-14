@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#091739">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>星羽爆破 · 星岛之旅</title>
+<link rel="icon" href="bird.png"><link rel="apple-touch-icon" href="bird.png">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#091739;color:#fff9e9;font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+body{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#game{display:block;position:fixed;inset:0;outline:none;border:0;width:100%;height:100%;touch-action:none}
+#cover{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;text-align:center;overflow:hidden;padding:16px;background:radial-gradient(ellipse at 50% 34%,#225491 0%,#102655 44%,#071334 88%);transition:opacity .22s}
+#cover.done{opacity:0;pointer-events:none}
+#cover img{position:relative;height:min(19vh,134px);filter:drop-shadow(0 8px 16px #07103790);animation:sway ease-in-out 2.9s infinite alternate}
+@keyframes sway{from{transform:translateY(3px) rotate(-4deg)}to{transform:translateY(-5px) rotate(3deg)}}
+#stars{position:absolute;inset:0;pointer-events:none}
+h1{position:relative;font-size:clamp(2rem,9vw,3.45rem);letter-spacing:.05em;line-height:1.16;margin:8px 0 10px;font-weight:900;text-shadow:0 4px #182966;color:#fffbf4}
+h1 span{color:#ffdb71}
+#track{width:min(67vw,280px);height:12px;border:2px solid #536cab;border-radius:10px;overflow:hidden;background:#06173a}
+#bar{width:1%;height:100%;border-radius:8px;background:linear-gradient(to right,#ffc25a,#ffec9a);transition:width .22s}
+p{margin:0;max-width:316px;position:relative;font-weight:600}
+a,button{border:0;border-radius:25px;line-height:1.25;display:inline-block;cursor:pointer;color:#d4eaff;text-decoration:none;font:inherit;font-weight:650;padding:10px 21px}
+a{border:1px solid #5c82b2;background:#243d6c}
+button{color:#52280a;background:#ffd05a;border:1px solid #fff3bd}
+a:active,button:active{transform:scale(.98)}
+[hidden]{display:none!important}#links{position:relative;display:flex;gap:12px;flex-wrap:wrap;justify-content:center;margin-top:16px}
+@media(max-height:495px){#cover{gap:6px}#cover img{height:min(16vh,72px)}h1{font-size:1.8rem;margin:2px 0 8px}#links{margin-top:4px}}
+@media(prefers-reduced-motion:reduce){#cover img{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="game" tabindex="0" aria-label="星羽爆破，点连消试听可分听三到七连，或进入七连试玩"></canvas>
+<section id="cover"><div id="stars"></div><img src="bird.png" alt=""><h1>星羽<span>爆破</span></h1>
+<div id="track"><div id="bar"></div></div><p id="note" role="status" aria-live="polite">正在准备星岛…</p>
+<div id="links"><a href="../">返回轻量版</a><button hidden id="retry" type="button">兼容模式重试</button></div></section>
+<script>
+window.loadBootError=function(){
+ document.getElementById('track').hidden=true;
+ document.getElementById('note').textContent='启动文件未加载，请检查网络后重试。';
+ var el=document.getElementById('retry');
+ el.hidden=false;el.textContent='重新加载';
+ el.onclick=function(){location.reload()};
+};
+</script>
+<script src="launch.js" onerror="loadBootError()"></script>
+</body>
+</html>
